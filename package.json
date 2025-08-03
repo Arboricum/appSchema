@@ -1,0 +1,31 @@
+{
+  "name": "appschema",
+  "version": "0.1.0",
+  "description": "CLI tool per generare lo schema ad albero dei componenti React/Next.js di un'app",
+  "bin": {
+  "appschema": "./bin/appschema.js"
+  }
+  ,
+  "type": "module",
+  "scripts": {
+    "build": "tsc",
+    "start": "node ./bin/appschema.js",
+    "dev": "ts-node ./bin/appschema.ts"
+  },
+  "keywords": [
+    "nextjs",
+    "react",
+    "cli",
+    "schema",
+    "albero-componenti"
+  ],
+  "author": "Tuo Nome",
+  "license": "MIT",
+  "dependencies": {
+    "chokidar": "^3.5.3"
+  },
+  "devDependencies": {
+    "typescript": "^5.4.0",
+    "ts-node": "^10.9.1"
+  }
+}

@@ -1,0 +1,4 @@
+node_modules
+bin/*.js
+bin/*.js.map
+appSchema.json
