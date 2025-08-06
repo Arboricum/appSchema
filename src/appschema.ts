@@ -5,10 +5,10 @@ import path from 'path';
 import chokidar from 'chokidar';
 
 /**
- * Finds the root directory to analyze.
+ * Finds the directory from which to start scanning for entry-point files.
  * Priority: src/ > app/ > pages/ > cwd
  */
-function findRootDir(): string {
+function findScanRoot(): string {
   const cwd = process.cwd();
   const hasSrc = fs.existsSync(path.join(cwd, 'src'));
   const hasApp = fs.existsSync(path.join(cwd, 'app'));
@@ -20,12 +20,42 @@ function findRootDir(): string {
 }
 
 /**
- * Parses a TSX/JSX file and returns local component imports (relative paths).
+ * Finds the actual root for the @/ alias, using tsconfig.json if present.
+ * Works with mappings like:
+ *   "@/*": ["./*"]
+ *   "@/*": ["src/*"]
+ *   "@/*": ["src/app/*"]
+ *   "@/*": ["src/whatever/*"]
+ */
+function findAliasRoot(): string {
+  const cwd = process.cwd();
+  const tsconfigPath = path.join(cwd, 'tsconfig.json');
+  if (fs.existsSync(tsconfigPath)) {
+    const config = JSON.parse(fs.readFileSync(tsconfigPath, 'utf-8'));
+    const paths = config.compilerOptions?.paths;
+    if (paths && paths['@/*']) {
+      // Take first mapping, remove trailing /* and leading ./ if present
+      let target = paths['@/*'][0].replace(/\/\*$/, '').replace(/^\.\//, '');
+      return target ? path.join(cwd, target) : cwd;
+    }
+  }
+  // Fallback: src/ if exists, otherwise cwd
+  if (fs.existsSync(path.join(cwd, 'src'))) {
+    return path.join(cwd, 'src');
+  }
+  return cwd;
+}
+
+/**
+ * Regex to match relative imports or @/ alias imports.
+ */
+const importRegex = /import\s+[\w{},* ]+\s+from\s+['"]((\.\/|@\/)[\w\d\-_\/\.]+)['"]/g;
+
+/**
+ * Extracts all local component imports from a file (relative paths or @/ alias).
  */
 function getComponentImports(filePath: string): string[] {
   const content = fs.readFileSync(filePath, 'utf-8');
-  // Simple regex for matching local component imports (relative paths)
-  const importRegex = /import\s+[\w{},* ]+\s+from\s+['"](\.\/[\w\d\-_\/\.]+)['"]/g;
   const imports: string[] = [];
   let match;
   while ((match = importRegex.exec(content)) !== null) {
@@ -44,7 +74,7 @@ function isServerComponent(filePath: string): boolean {
 }
 
 /**
- * Returns the name of the exported default function, or the file name as fallback.
+ * Returns the name of the default exported function, or the file name as fallback.
  */
 function getExportDefaultName(filePath: string): string {
   const content = fs.readFileSync(filePath, 'utf-8');
@@ -53,25 +83,63 @@ function getExportDefaultName(filePath: string): string {
 }
 
 /**
- * Recursively builds the component tree starting from a given file.
+ * Resolves a path (file or directory) case-insensitively, searching each path segment in its parent directory.
  */
-function scanFile(filePath: string, visited = new Set<string>()): any {
+function resolvePathCaseInsensitive(absPath: string): string | null {
+  const parts = path.resolve(absPath).split(path.sep);
+  let current = path.isAbsolute(absPath) ? path.sep : '';
+  for (let i = 0; i < parts.length; ++i) {
+    if (!parts[i]) continue;
+    const parent = current || path.sep;
+    if (!fs.existsSync(parent)) return null;
+    const files = fs.readdirSync(parent);
+    const found = files.find(f => f.toLowerCase() === parts[i].toLowerCase());
+    if (!found) return null;
+    current = path.join(parent, found);
+  }
+  return current;
+}
+
+/**
+ * Looks for existing (tsx/jsx) files, case-insensitively for the entire path.
+ */
+function resolveComponentPath(basePath: string, exts = ['.tsx', '.jsx']): string | null {
+  for (const ext of exts) {
+    // Try direct file
+    let candidate = basePath + ext;
+    let resolved = resolvePathCaseInsensitive(candidate);
+    if (resolved && fs.existsSync(resolved)) return resolved;
+
+    // Try index file
+    candidate = path.join(basePath, 'index' + ext);
+    resolved = resolvePathCaseInsensitive(candidate);
+    if (resolved && fs.existsSync(resolved)) return resolved;
+  }
+  return null;
+}
+
+/**
+ * Recursively scans the component tree starting from an entry-point file.
+ */
+function scanFile(filePath: string, aliasRoot: string, visited = new Set<string>()): any {
   if (visited.has(filePath)) return null;
   visited.add(filePath);
 
   const isServer = isServerComponent(filePath);
   const defaultName = getExportDefaultName(filePath);
 
-  // Resolve all local imports in this file
+  // Resolve all local imports in this file (relative and alias)
   const imports = getComponentImports(filePath)
     .map(imp => {
-      const componentPath = path.resolve(path.dirname(filePath), imp);
-      const exts = ['.tsx', '.jsx'];
-      for (const ext of exts) {
-        if (fs.existsSync(componentPath + ext)) return componentPath + ext;
-        if (fs.existsSync(componentPath + '/index' + ext)) return componentPath + '/index' + ext;
+      let componentPath: string;
+      if (imp.startsWith('@/')) {
+        // @/ alias resolved relative to the alias root determined above
+        componentPath = path.join(aliasRoot, imp.replace('@/', ''));
+      } else {
+        // Relative import
+        componentPath = path.resolve(path.dirname(filePath), imp);
       }
-      return null;
+      return resolveComponentPath(componentPath);
     })
     .filter(Boolean) as string[];
 
@@ -79,22 +147,22 @@ function scanFile(filePath: string, visited = new Set<string>()): any {
   let children: any = {};
   for (const childPath of imports) {
     const childName = getExportDefaultName(childPath);
-    children[`${childName}`] = scanFile(childPath, visited) ?? null;
+    children[`${childName}`] = scanFile(childPath, aliasRoot, visited) ?? null;
   }
 
-  // Use the specified key format for the component node
+  // Use the requested key format for the component node
   const key = `${path.basename(filePath)}${isServer ? '*' : ''} (${defaultName})`;
   return Object.keys(children).length > 0 ? children : null;
 }
 
 /**
- * CLI entry point: Generates the appSchema.json in the project root.
+ * CLI entry point: generates appSchema.json in the project root.
  */
 function generateAppSchema() {
-  const root = findRootDir();
-  console.log(`📁 Scanning root directory: ${root}`);
-
-  // Find main entry points: page.tsx, App.tsx, index.tsx, index.jsx, layout.tsx, layout.jsx
+  const scanRoot = findScanRoot();
+  const aliasRoot = findAliasRoot();
+  console.log(`📁 Scanning root directory: ${scanRoot}`);
+  // Entry point: page.tsx/.jsx, app.tsx/.jsx, index.tsx/.jsx, layout.tsx/.jsx (case-insensitive)
   const entryNames = [
     'page.tsx', 'page.jsx',
     'app.tsx', 'app.jsx',
@@ -108,16 +176,16 @@ function generateAppSchema() {
     const files = fs.readdirSync(dir);
     for (const file of files) {
       const full = path.join(dir, file);
-      if (fs.statSync(full).isDirectory()) search(full); // Ricorsivo, include [slug]
+      if (fs.statSync(full).isDirectory()) search(full); // Recursive, includes [slug]
       else if (entryNames.includes(file.toLowerCase())) found.push(full);
     }
   }
-  search(root);
+  search(scanRoot);
 
   let appSchema: any = {};
   for (const entryPath of found) {
-    const name = `${path.relative(root, entryPath)}${isServerComponent(entryPath) ? '*' : ''} (${getExportDefaultName(entryPath)})`;
-    appSchema[name] = scanFile(entryPath);
+    const name = `${path.relative(scanRoot, entryPath)}${isServerComponent(entryPath) ? '*' : ''} (${getExportDefaultName(entryPath)})`;
+    appSchema[name] = scanFile(entryPath, aliasRoot);
   }
 
   // Write the schema to a JSON file in the current working directory
@@ -130,10 +198,10 @@ function generateAppSchema() {
 }
 
 /**
- * Watch mode: Re-generates the schema whenever source files change.
+ * Watch mode: re-generates the schema whenever source files change.
  */
 function watchAndGenerate() {
-  const root = findRootDir();
+  const root = findScanRoot();
   console.log('👀 Watch mode enabled...');
   chokidar.watch(root, { ignored: /node_modules/ }).on('all', (event, path_) => {
     if (/\.(tsx|jsx)$/.test(path_)) {
