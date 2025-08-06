@@ -3,9 +3,8 @@
   "version": "0.1.0",
   "description": "CLI tool per generare lo schema ad albero dei componenti React/Next.js di un'app",
   "bin": {
-  "appschema": "./bin/appschema.js"
-  }
-  ,
+    "appschema": "./bin/appschema.js"
+  },
   "type": "module",
   "scripts": {
     "build": "tsc",
@@ -19,8 +18,16 @@
     "schema",
     "albero-componenti"
   ],
-  "author": "Tuo Nome",
+  "author": "Arboricum yari.piras@gmail.com",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Arboricum/appSchema.git"
+  },
+  "homepage": "https://github.com/Arboricum/appSchema",
+  "bugs": {
+    "url": "https://github.com/Arboricum/appSchema/issues"
+  },
   "dependencies": {
     "chokidar": "^3.5.3"
   },

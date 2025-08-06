@@ -1,11 +1,4 @@
-/* 
----
-
-### 6. **Codice CLI (`bin/appschema.ts`)**
-
-> **NB:** Quando compili TypeScript (`npm run build`), viene generato il file JS eseguibile che viene poi lanciato da npm CLI. */
-
-/* #!/usr/bin/env node */
+#!/usr/bin/env node
 
 import fs from 'fs';
 import path from 'path';
@@ -27,7 +20,7 @@ function findRootDir(): string {
 }
 
 /**
- * Parses a TSX/JSX/TS/JS file and returns local component imports (relative paths).
+ * Parses a TSX/JSX file and returns local component imports (relative paths).
  */
 function getComponentImports(filePath: string): string[] {
   const content = fs.readFileSync(filePath, 'utf-8');
@@ -73,7 +66,7 @@ function scanFile(filePath: string, visited = new Set<string>()): any {
   const imports = getComponentImports(filePath)
     .map(imp => {
       const componentPath = path.resolve(path.dirname(filePath), imp);
-      const exts = ['.tsx', '.ts', '.jsx', '.js'];
+      const exts = ['.tsx', '.jsx'];
       for (const ext of exts) {
         if (fs.existsSync(componentPath + ext)) return componentPath + ext;
         if (fs.existsSync(componentPath + '/index' + ext)) return componentPath + '/index' + ext;
@@ -101,23 +94,28 @@ function generateAppSchema() {
   const root = findRootDir();
   console.log(`📁 Scanning root directory: ${root}`);
 
-  // Find main entry points: page.tsx, App.tsx, index.tsx, index.jsx
-  const entries = ['page.tsx', 'App.tsx', 'index.tsx', 'index.jsx'].flatMap(entry => {
-    let found: string[] = [];
-    function search(dir: string) {
-      const files = fs.readdirSync(dir);
-      for (const file of files) {
-        const full = path.join(dir, file);
-        if (fs.statSync(full).isDirectory()) search(full);
-        else if (file === entry) found.push(full);
-      }
+  // Find main entry points: page.tsx, App.tsx, index.tsx, index.jsx, layout.tsx, layout.jsx
+  const entryNames = [
+    'page.tsx', 'page.jsx',
+    'app.tsx', 'app.jsx',
+    'index.tsx', 'index.jsx',
+    'layout.tsx', 'layout.jsx'
+  ].map(e => e.toLowerCase());
+
+  let found: string[] = [];
+
+  function search(dir: string) {
+    const files = fs.readdirSync(dir);
+    for (const file of files) {
+      const full = path.join(dir, file);
+      if (fs.statSync(full).isDirectory()) search(full); // Ricorsivo, include [slug]
+      else if (entryNames.includes(file.toLowerCase())) found.push(full);
     }
-    search(root);
-    return found;
-  });
+  }
+  search(root);
 
   let appSchema: any = {};
-  for (const entryPath of entries) {
+  for (const entryPath of found) {
     const name = `${path.relative(root, entryPath)}${isServerComponent(entryPath) ? '*' : ''} (${getExportDefaultName(entryPath)})`;
     appSchema[name] = scanFile(entryPath);
   }
@@ -138,7 +136,7 @@ function watchAndGenerate() {
   const root = findRootDir();
   console.log('👀 Watch mode enabled...');
   chokidar.watch(root, { ignored: /node_modules/ }).on('all', (event, path_) => {
-    if (/\.(tsx|ts|jsx|js)$/.test(path_)) {
+    if (/\.(tsx|jsx)$/.test(path_)) {
       generateAppSchema();
     }
   });
@@ -152,4 +150,3 @@ if (arg === '--watch' || arg === 'watch') {
 } else {
   generateAppSchema();
 }
-
