@@ -1,6 +1,6 @@
 {
   "name": "appschemanr",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "CLI tool per generare lo schema ad albero dei componenti React/Next.js di un'app",
   "bin": {
     "appschema": "./bin/appschema.js"
